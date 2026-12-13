@@ -26,8 +26,12 @@ protocol behaviour.
   through geyserlite, and ViaBedrock's runtime-only initialization does not
   belong in this image.
 - `.../proxy/packethandler/LoginPacketHandler.java`: the login key pair is
-  created lazily instead of in a static initializer, so the native image does
-  not generate an RSA key pair at build time.
+  created lazily (`legacyKeyPair()`) instead of in a static initializer, so the
+  native image does not generate an RSA key pair at build time. Since upstream
+  3.5.0 the file carries the 26.4 login rework itself (per-connection
+  `SessionKeys26_4` key exchange for clients ≥ 26.4, `C2SLoginOptionsAppliedPacket`
+  / `S2CLoginApplyOptionsPacket`), which the overlay keeps verbatim — the delta is
+  only the lazily created *legacy* (pre-26.4) pair.
 - `.../saves/SaveManager.java`, `.../saves/impl/AccountsSave.java`: save
   loading avoids reflection streams (`RStream`), tolerates missing plugin
   managers and absent save files, and keeps the field list explicit.
@@ -98,6 +102,17 @@ protocol behaviour.
   packet encoder kept in the test pipeline so this arm/count ordering is
   covered.
 
+- `vialite-native/.../VialiteBridgeFeature.java`: registers GraalVM reflection
+  metadata for the classes the bridge initialises through reflection. Upstream
+  3.5.0 rewrote the config layer into nested `@Section` classes
+  (`ViaProxyConfig.Frontend`/`Proxy`/`Backend`/`Advanced`, their own sub-sections
+  and the `@Migrator` migrator) and renamed `TargetAddressTypeSerializer` to
+  `BackendAddressTypeSerializer`. optconfig indexes those types reflectively at
+  run time, and the native image boots `net.raphimc.viaproxy` at run time
+  (`--initialize-at-run-time`), so the feature now walks
+  `ViaProxyConfig.getDeclaredClasses()` recursively instead of registering only
+  the outer class. A missing entry is a runtime config-load failure, not a build
+  failure: `ViaProxyConfig.create` throws and the runtime refuses to start.
 - `vialite-native/build.gradle.kts`: the Linux aarch64 image is built for 64 KiB
   pages (`-H:PageSize=65536`). GraalVM bakes the *build host's* page size into
   the image, and an image only runs where the run-time page size is <= that
