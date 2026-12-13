@@ -99,7 +99,9 @@ permissions:
 
 env:
   CRAFTLESS_REPOSITORY: minekube/craftless
-  CRAFTLESS_REF: df55f652ce16052604c6776e0c50e9a29eb6ac66
+  # craftless#24: official Fabric lane for Minecraft 26.4 plus the smoke-harness client-lane
+  # fix this matrix needs. Advance this pin once that PR lands on main.
+  CRAFTLESS_REF: 652f62a7fda21a576528891cadf29d0491ec804b
 
 jobs:
   validate-matrix:
@@ -238,6 +240,14 @@ jobs:
           import os
 
           root = os.environ["GITHUB_WORKSPACE"]
+          client_version = "${{ matrix.client-version }}"
+          lane_tasks = {
+              "1.21.6": ":driver-fabric:runClient",
+              "26.4": ":driver-fabric-official:runClient",
+          }
+          lane_task = lane_tasks.get(client_version)
+          if lane_task is None:
+              raise SystemExit(f"no Craftless real-client lane registered for {client_version}")
           action_command = [
               "go",
               "-C",
@@ -254,16 +264,73 @@ jobs:
               "gradle",
               "-p",
               f"{root}/craftless",
-              ":driver-fabric:runClient",
+              lane_task,
           ]
+          if client_version.startswith("26."):
+              # Minecraft 26.x renders through renderpearl/SDL3, which rejects Xvfb's
+              # GLX visuals and finds no Vulkan device there; the headless Weston
+              # compositor below gives it an EGL/llvmpipe surface instead.
+              client_command = [
+                  "mise",
+                  "exec",
+                  "--",
+                  "gradle",
+                  "-p",
+                  f"{root}/craftless",
+                  lane_task,
+              ]
           print("CRAFTLESS_SMOKE_ACTION_COMMAND_JSON=" + json.dumps(action_command))
           print("VIALITE_SMOKE_CLIENT_COMMAND_JSON=" + json.dumps(client_command))
+          PY
+
+      - name: Prepare headless renderer for Minecraft 26.x
+        if: startsWith(matrix.client-version, '26.')
+        run: |
+          sudo apt-get install -y --no-install-recommends weston
+          mkdir -p /tmp/xdg-craftless
+          chmod 700 /tmp/xdg-craftless
+          XDG_RUNTIME_DIR=/tmp/xdg-craftless weston \
+            --backend=headless-backend.so \
+            --socket=wayland-craftless \
+            --width=1280 --height=1024 --idle-time=0 \
+            > /tmp/weston.log 2>&1 &
+          for _ in $(seq 1 30); do
+            test -S /tmp/xdg-craftless/wayland-craftless && break
+            sleep 1
+          done
+          test -S /tmp/xdg-craftless/wayland-craftless
+
+      - name: Resolve Craftless client runtime lane
+        if: matrix.client-version != '1.21.6'
+        run: |
+          mise install
+          mise exec -- gradle -p craftless :driver-fabric-official:writeOfficialFabricDriverLaneCatalog -q
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json
+
+          catalog = json.load(
+              open("craftless/driver-fabric-official/build/generated/driver-lanes/fabric-driver-lanes.json")
+          )
+          entry = catalog["entries"][0]
+          lane = {
+              "id": entry["providerId"],
+              "status": "SUPPORTED",
+              "minecraftVersion": entry["minecraftVersion"],
+              "javaMajorVersion": entry["javaMajorVersion"],
+              "providerId": entry["providerId"],
+          }
+          print("CRAFTLESS_SMOKE_RUNTIME_LANE_JSON=" + json.dumps(lane, separators=(",", ":")))
           PY
 
       - name: Run Craftless real-client smoke through Vialite
         working-directory: craftless
         env:
           CRAFTLESS_FABRIC_CLIENT_SMOKE: "1"
+          # The row drives a plain Minecraft client through the proxy, not a
+          # Craftless-attached driver, so there is no driver API to provision or
+          # inspect inventory items through.
+          CRAFTLESS_DISABLE_SMOKE_PROVISIONING: "1"
+          CRAFTLESS_FABRIC_SMOKE_REQUIRE_EQUIP_ITEM: "0"
           CRAFTLESS_LOCAL_SERVER_SMOKE_ROOT: ${{ github.workspace }}/craftless-smoke/${{ matrix.mode }}-${{ matrix.case }}
           CRAFTLESS_SMOKE_MINECRAFT_VERSION: ${{ matrix.server-version }}
           CRAFTLESS_SMOKE_ACTION_TIMEOUT_MS: "1200000"
@@ -275,6 +342,14 @@ jobs:
           VIALITE_SMOKE_GATE_PROTOCOL: auto
           VIALITE_SMOKE_READY_TIMEOUT: 2m
           VIALITE_SMOKE_STOP_TIMEOUT: 30s
+          # Minecraft 26.x draws on the headless Weston compositor started above
+          # (EGL + llvmpipe); older lanes keep the Xvfb/GLX path in their command.
+          SDL_VIDEODRIVER: ${{ startsWith(matrix.client-version, '26.') && 'wayland' || '' }}
+          WAYLAND_DISPLAY: ${{ startsWith(matrix.client-version, '26.') && 'wayland-craftless' || '' }}
+          XDG_RUNTIME_DIR: ${{ startsWith(matrix.client-version, '26.') && '/tmp/xdg-craftless' || '' }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          SDL_AUDIODRIVER: dummy
         run: |
           mise install
           mise exec -- gradle :driver-fabric:fabricClientSmoke --no-daemon
