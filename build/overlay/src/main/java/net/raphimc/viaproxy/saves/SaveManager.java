@@ -9,26 +9,27 @@
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 package net.raphimc.viaproxy.saves;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import net.raphimc.viaproxy.ViaProxy;
+import net.raphimc.viaproxy.saves.impl.AccountsSave;
+import net.raphimc.viaproxy.saves.impl.UISave;
+import net.raphimc.viaproxy.util.logging.Logger;
+
 import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.util.HashMap;
 import java.util.Map;
-import net.raphimc.viaproxy.ViaProxy;
-import net.raphimc.viaproxy.saves.impl.AccountsSave;
-import net.raphimc.viaproxy.saves.impl.UISave;
-import net.raphimc.viaproxy.util.logging.Logger;
 
 public class SaveManager {
 
@@ -55,6 +56,7 @@ public class SaveManager {
             }
 
             SaveMigrator.migrate(saveObject);
+
             this.loadSave(saveObject, this.accountsSave);
             this.loadSave(saveObject, this.uiSave);
 
@@ -89,7 +91,7 @@ public class SaveManager {
                 save.load(saveObject.remove(save.getName()));
             }
         } catch (Throwable e) {
-            Logger.LOGGER.error("Failed to load save " + save.getName(), e);
+            Logger.LOGGER.error("Failed to load save {}", save.getName(), e);
         }
     }
 
@@ -100,7 +102,7 @@ public class SaveManager {
                 saveObject.add(save.getName(), saveData);
             }
         } catch (Throwable e) {
-            Logger.LOGGER.error("Failed to save save " + save.getName(), e);
+            Logger.LOGGER.error("Failed to save save {}", save.getName(), e);
         }
     }
 
