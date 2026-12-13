@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.13](https://github.com/minekube/vialite/compare/v0.3.12...v0.3.13) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deps:** bump ViaProxy to v3.5.0 (ViaVersion 5.13.0, MC 26.4/778) and re-derive the overlay ([#66](https://github.com/minekube/vialite/issues/66)) ([83b3d3f](https://github.com/minekube/vialite/commit/83b3d3ffb42b0b9f708e1bc647bc562864744bf6))
+
 ## [0.3.12](https://github.com/minekube/vialite/compare/v0.3.11...v0.3.12) (2026-11-04)
 
 
