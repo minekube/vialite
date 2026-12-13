@@ -3,6 +3,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 
 REQUIRED_MODES = {"embedded", "subprocess"}
@@ -16,7 +17,7 @@ REQUIRED_DISABLED_CASES = {
 }
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     print(f"matrix validation failed: {message}", file=sys.stderr)
     raise SystemExit(1)
 
@@ -38,6 +39,13 @@ def main() -> None:
         fail(f"craftless.ref must match CRAFTLESS_REF={expected_ref}")
     if craftless.get("currentCapability") != "fabric-client-smoke":
         fail("current Craftless capability must be the real Fabric client smoke")
+
+    raw_client_versions = craftless.get("clientVersions")
+    if not isinstance(raw_client_versions, list) or not raw_client_versions:
+        fail("craftless.clientVersions must be a non-empty list of real client versions")
+    declared_client_versions = [str(version) for version in raw_client_versions]
+    if len(set(declared_client_versions)) != len(declared_client_versions):
+        fail("craftless.clientVersions must not repeat a version")
 
     rows = matrix.get("rows")
     if not isinstance(rows, list) or not rows:
@@ -77,10 +85,18 @@ def main() -> None:
             fail(f"{row_id} must declare clientVersion and serverVersion")
         if row.get("expected") != ["join", "chat"]:
             fail(f"{row_id} expected must be ['join', 'chat']")
-        if row.get("enabled") is True and row.get("clientVersion") != "1.21.6":
-            fail(f"{row_id} enabled rows must use the current Craftless real client version")
+        if row.get("enabled") is True and row.get("clientVersion") not in declared_client_versions:
+            fail(
+                f"{row_id} enabled rows must use a declared Craftless client version "
+                f"({', '.join(declared_client_versions)})"
+            )
         if row.get("enabled") is False and not row.get("blockedReason"):
             fail(f"{row_id} disabled rows must explain the blocker")
+
+    enabled_client_versions = {row.get("clientVersion") for row in enabled_rows}
+    uncovered = [version for version in declared_client_versions if version not in enabled_client_versions]
+    if uncovered:
+        fail(f"declared Craftless client versions without an enabled row: {', '.join(uncovered)}")
 
     print(f"validated {len(enabled_rows)} enabled and {len(disabled_rows)} disabled Craftless target rows")
 

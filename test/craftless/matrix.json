@@ -3,9 +3,9 @@
   "status": "real_client_rows_enabled",
   "craftless": {
     "repository": "minekube/craftless",
-    "ref": "df55f652ce16052604c6776e0c50e9a29eb6ac66",
+    "ref": "652f62a7fda21a576528891cadf29d0491ec804b",
     "currentCapability": "fabric-client-smoke",
-    "clientVersions": ["1.21.6"]
+    "clientVersions": ["1.21.6", "26.4"]
   },
   "defaults": {
     "gateProtocol": "auto",
@@ -61,6 +61,15 @@
       "case": "newer-client-older-backend",
       "clientVersion": "1.21.6",
       "serverVersion": "1.21.4",
+      "expected": ["join", "chat"]
+    },
+    {
+      "id": "subprocess-newest-client-current-backend",
+      "enabled": true,
+      "mode": "subprocess",
+      "case": "newer-client-older-backend",
+      "clientVersion": "26.4",
+      "serverVersion": "26.3",
       "expected": ["join", "chat"]
     },
     {
