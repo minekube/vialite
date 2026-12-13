@@ -238,6 +238,7 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_ENV"
           import json
           import os
+          import shlex
 
           root = os.environ["GITHUB_WORKSPACE"]
           client_version = "${{ matrix.client-version }}"
@@ -255,30 +256,21 @@ jobs:
               "run",
               "./cmd/craftless-vialite-smoke-proxy",
           ]
+          # mise picks its toolchain from the working directory, and the proxy runs
+          # this command from the vialite checkout root. Change into the Craftless
+          # checkout first so mise reads Craftless' .mise.toml (Java 25 + Gradle
+          # 9.9.4, both required by Fabric Loom 1.20).
           client_command = [
-              "xvfb-run",
-              "-a",
-              "mise",
-              "exec",
-              "--",
-              "gradle",
-              "-p",
-              f"{root}/craftless",
-              lane_task,
+              "sh",
+              "-c",
+              f"cd {shlex.quote(root + '/craftless')} && exec mise exec -- gradle {lane_task}",
           ]
-          if client_version.startswith("26."):
+          if not client_version.startswith("26."):
               # Minecraft 26.x renders through renderpearl/SDL3, which rejects Xvfb's
               # GLX visuals and finds no Vulkan device there; the headless Weston
-              # compositor below gives it an EGL/llvmpipe surface instead.
-              client_command = [
-                  "mise",
-                  "exec",
-                  "--",
-                  "gradle",
-                  "-p",
-                  f"{root}/craftless",
-                  lane_task,
-              ]
+              # compositor below gives it an EGL/llvmpipe surface instead, so only
+              # older lanes get the xvfb-run wrapper.
+              client_command = ["xvfb-run", "-a", *client_command]
           print("CRAFTLESS_SMOKE_ACTION_COMMAND_JSON=" + json.dumps(action_command))
           print("VIALITE_SMOKE_CLIENT_COMMAND_JSON=" + json.dumps(client_command))
           PY
