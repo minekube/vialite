@@ -50,6 +50,28 @@ type Options struct {
 	AllowDynamicBackends bool
 	Backends             []Backend
 
+	// MaxDynamicBackends bounds how many dynamic-backend runtime processes may
+	// be in flight at once: children that are still starting, waiting for their
+	// listener, or live. Zero means unlimited.
+	//
+	// Every dynamic backend is its own native runtime process, so this is the
+	// knob that bounds the caller's footprint: with it set, the worst case is
+	// MaxDynamicBackends runtimes (see DynamicBackendMemoryMB for each one's
+	// managed memory) instead of one runtime per registration that arrives.
+	// Additions beyond the limit fail with ErrDynamicBackendsExhausted.
+	MaxDynamicBackends int
+
+	// DynamicBackendMemoryMB caps the managed heap and direct memory of each
+	// dynamic-backend runtime process (0 leaves the runtime's own default,
+	// which for the GraalVM native image is a fixed share of the host's memory
+	// per process, multiplied by the arenas of every CPU it detects).
+	//
+	// Measured on vialite-linux-amd64 v0.3.13, one connect-session backend,
+	// idle: default Pss 204 MB (anon 116 MB, file 88 MB, 392 fds); with 128 here
+	// Pss 148 MB (anon 60 MB, 19 fds). The file-backed ~88 MB are the native
+	// image's own code pages and do not change with this value.
+	DynamicBackendMemoryMB int
+
 	// ReserveLoopbackAddress lets the embedding process reserve the loopback
 	// address a dynamic subprocess backend is told to bind, so every dynamically
 	// allocated listener in that process comes from one allocator. Returning a
@@ -91,8 +113,14 @@ var (
 	ErrNotReady                   = errors.New("vialite: server not ready")
 	ErrBackendNotFound            = errors.New("vialite: backend not found")
 	ErrDynamicBackendsUnsupported = errors.New("vialite: dynamic backends are unsupported")
-	ErrNoBinary                   = errors.New("vialite: native binary not found")
-	ErrNoLibrary                  = errors.New("vialite: native library not found")
-	ErrUnsupportedEmbeddedMode    = errors.New("vialite: embedded mode is unsupported on this platform")
-	ErrInvalidChecksum            = errors.New("vialite: invalid checksum")
+	// ErrDynamicBackendsExhausted reports that a dynamic backend was refused
+	// because MaxDynamicBackends runtime processes were already in use. Callers
+	// can retry once a dynamic backend is removed, or fail the registration.
+	ErrDynamicBackendsExhausted    = errors.New("vialite: dynamic backend capacity exhausted")
+	ErrInvalidDynamicBackendLimit  = errors.New("vialite: invalid dynamic backend limit")
+	ErrInvalidDynamicBackendMemory = errors.New("vialite: invalid dynamic backend memory limit")
+	ErrNoBinary                    = errors.New("vialite: native binary not found")
+	ErrNoLibrary                   = errors.New("vialite: native library not found")
+	ErrUnsupportedEmbeddedMode     = errors.New("vialite: embedded mode is unsupported on this platform")
+	ErrInvalidChecksum             = errors.New("vialite: invalid checksum")
 )
