@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.14](https://github.com/minekube/vialite/compare/v0.3.13...v0.3.14) (2026-12-20)
+
+
+### Bug Fixes
+
+* **go:** bound dynamic backend runtimes (cap + per-child memory flags) ([#71](https://github.com/minekube/vialite/issues/71)) ([0aad0f7](https://github.com/minekube/vialite/commit/0aad0f7b0ea6a20dcf219cea13e2490bf30acf4b))
+
 ## [0.3.13](https://github.com/minekube/vialite/compare/v0.3.12...v0.3.13) (2026-12-13)
 
 
