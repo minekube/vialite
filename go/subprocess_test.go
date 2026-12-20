@@ -886,6 +886,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -917,6 +918,16 @@ func main() {
 	// where a runtime exists but is not ready yet.
 	if path := os.Getenv("VIALITE_HELPER_FORKED_PIDS"); path != "" {
 		recordPid(path, "forked")
+	}
+	// VIALITE_HELPER_ARGV records "<pid>	<args joined by spaces>" so a test can
+	// assert which runtime flags a process was started with (and that a static
+	// runtime is not given dynamic-backend flags).
+	if path := os.Getenv("VIALITE_HELPER_ARGV"); path != "" {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			fmt.Fprintf(f, "%d	%s\n", os.Getpid(), strings.Join(os.Args[1:], " "))
+			_ = f.Close()
+		}
 	}
 	if marker := os.Getenv("VIALITE_HELPER_FAIL_ONCE"); marker != "" {
 		if _, err := os.Stat(marker); os.IsNotExist(err) {
@@ -1552,5 +1563,193 @@ func TestSubprocessDynamicBackendReleasesEmbedderReservationOnFailure(t *testing
 	defer mu.Unlock()
 	if releases != 1 {
 		t.Fatalf("embedder allocator releases = %d, want exactly 1 after a failed add", releases)
+	}
+}
+
+// startDynamicTestServer starts a subprocess Server whose options carry the
+// dynamic-backend bounds under test and returns it with a cleanup.
+func startDynamicTestServer(t *testing.T, opts Options) *Server {
+	t.Helper()
+	validated, err := opts.validate()
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	srv := &Server{opts: validated, runner: &subprocessRunner{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Start(ctx) }()
+	t.Cleanup(func() {
+		_ = srv.Stop(context.Background())
+		cancel()
+		<-done
+	})
+	readyCtx, cancelReady := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelReady()
+	if err := srv.WaitReady(readyCtx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+	return srv
+}
+
+// TestSubprocessRunnerBoundsDynamicBackends guards the memory bound: every
+// dynamic backend is its own native runtime process, so with
+// MaxDynamicBackends set an addition beyond the limit must be refused instead
+// of forking another ~148-204 MB runtime, and a slot must be reusable once a
+// dynamic backend is removed.
+func TestSubprocessRunnerBoundsDynamicBackends(t *testing.T) {
+	bin := buildSubprocessHelper(t)
+	srv := startDynamicTestServer(t, Options{
+		Mode:                 ModeSubprocess,
+		BinaryPath:           bin,
+		AllowDynamicBackends: true,
+		MaxDynamicBackends:   2,
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, name := range []string{"session-1", "session-2"} {
+		if _, err := srv.AddBackend(ctx, Backend{Name: name, Address: "127.0.0.1:25566"}); err != nil {
+			t.Fatalf("AddBackend(%s): %v", name, err)
+		}
+	}
+	_, err := srv.AddBackend(ctx, Backend{Name: "session-3", Address: "127.0.0.1:25567"})
+	if !errors.Is(err, ErrDynamicBackendsExhausted) {
+		t.Fatalf("AddBackend(session-3) error = %v, want ErrDynamicBackendsExhausted", err)
+	}
+	if err != nil && !strings.Contains(err.Error(), "2 of 2") {
+		t.Fatalf("AddBackend(session-3) error %q does not name the limit", err)
+	}
+	if err := srv.RemoveBackend(ctx, "session-1"); err != nil {
+		t.Fatalf("RemoveBackend(session-1): %v", err)
+	}
+	if _, err := srv.AddBackend(ctx, Backend{Name: "session-3", Address: "127.0.0.1:25567"}); err != nil {
+		t.Fatalf("AddBackend(session-3) after a slot was freed: %v", err)
+	}
+}
+
+// TestSubprocessRunnerDynamicBackendSlotIsHeldWhileChildStarts guards that the
+// bound counts a runtime that is still starting: its memory is already
+// allocated before its listener is published, so a burst of registrations must
+// not slip past the limit through the pending window.
+func TestSubprocessRunnerDynamicBackendSlotIsHeldWhileChildStarts(t *testing.T) {
+	bin := buildSubprocessHelper(t)
+	forked := filepath.Join(t.TempDir(), "forked")
+	t.Setenv("VIALITE_HELPER_FORKED_PIDS", forked)
+	t.Setenv("VIALITE_HELPER_READY_DELAY_MS", "600")
+
+	srv := startDynamicTestServer(t, Options{
+		Mode:                 ModeSubprocess,
+		BinaryPath:           bin,
+		AllowDynamicBackends: true,
+		MaxDynamicBackends:   1,
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := srv.AddBackend(ctx, Backend{Name: "session-1", Address: "127.0.0.1:25566"})
+		firstDone <- err
+	}()
+	// The helper records its fork before it publishes anything, so the first
+	// child definitely exists (and holds the only slot) once this returns.
+	waitForRecordedPid(t, forked, "forked", 0)
+
+	_, err := srv.AddBackend(ctx, Backend{Name: "session-2", Address: "127.0.0.1:25567"})
+	if !errors.Is(err, ErrDynamicBackendsExhausted) {
+		t.Fatalf("AddBackend(session-2) while session-1 was starting = %v, want ErrDynamicBackendsExhausted", err)
+	}
+	if err := <-firstDone; err != nil {
+		t.Fatalf("AddBackend(session-1): %v", err)
+	}
+	if err := srv.RemoveBackend(ctx, "session-1"); err != nil {
+		t.Fatalf("RemoveBackend(session-1): %v", err)
+	}
+	if _, err := srv.AddBackend(ctx, Backend{Name: "session-2", Address: "127.0.0.1:25567"}); err != nil {
+		t.Fatalf("AddBackend(session-2) after the slot was freed: %v", err)
+	}
+}
+
+// TestSubprocessRunnerDynamicBackendMemoryCapArgs guards the flags a
+// dynamic-backend child is started with: the heap, heap-free and processor cap
+// that shrink one runtime from ~204 MB Pss to ~148 MB, and the direct-memory
+// cap that bounds translation buffers under load. A static runtime serves many
+// players, so it must NOT receive these single-session flags.
+func TestSubprocessRunnerDynamicBackendMemoryCapArgs(t *testing.T) {
+	bin := buildSubprocessHelper(t)
+	argv := filepath.Join(t.TempDir(), "argv")
+	t.Setenv("VIALITE_HELPER_ARGV", argv)
+
+	srv := startDynamicTestServer(t, Options{
+		Mode:                   ModeSubprocess,
+		BinaryPath:             bin,
+		AllowDynamicBackends:   true,
+		DynamicBackendMemoryMB: 128,
+		Backends:               []Backend{{Name: "lobby", Address: "127.0.0.1:25566"}},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := srv.AddBackend(ctx, Backend{Name: "session-1", Address: "127.0.0.1:25567"}); err != nil {
+		t.Fatalf("AddBackend(session-1): %v", err)
+	}
+	data, err := os.ReadFile(argv)
+	if err != nil {
+		t.Fatalf("read recorded argv: %v", err)
+	}
+	var staticLine, dynamicLine string
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("recorded %d runtime argv lines, want 2 (static + dynamic): %q", len(lines), string(data))
+	}
+	staticLine = lines[0]
+	dynamicLine = lines[1]
+	if strings.Contains(staticLine, "-Xmx") {
+		t.Fatalf("static runtime got dynamic-backend memory flags: %q", staticLine)
+	}
+	for _, want := range []string{
+		"-Xmx128m",
+		"-XX:MaxHeapFree=4m",
+		"-XX:ActiveProcessorCount=1",
+		"-XX:MaxDirectMemorySize=32m",
+		"-Dio.netty.maxDirectMemory=33554432",
+		"--config",
+	} {
+		if !strings.Contains(dynamicLine, want) {
+			t.Fatalf("dynamic runtime argv %q is missing %q", dynamicLine, want)
+		}
+	}
+}
+
+// TestOptionsValidateRejectsInvalidDynamicBounds guards that a nonsensical
+// bound fails at validate instead of at the first registration, and that a
+// heap too small to load Via's mappings is refused up front.
+func TestOptionsValidateRejectsInvalidDynamicBounds(t *testing.T) {
+	cases := []struct {
+		name string
+		opts Options
+		want error
+	}{
+		{
+			name: "negative limit",
+			opts: Options{Mode: ModeSubprocess, AllowDynamicBackends: true, MaxDynamicBackends: -1},
+			want: ErrInvalidDynamicBackendLimit,
+		},
+		{
+			name: "negative memory",
+			opts: Options{Mode: ModeSubprocess, AllowDynamicBackends: true, DynamicBackendMemoryMB: -1},
+			want: ErrInvalidDynamicBackendMemory,
+		},
+		{
+			name: "memory below minimum",
+			opts: Options{Mode: ModeSubprocess, AllowDynamicBackends: true, DynamicBackendMemoryMB: 8},
+			want: ErrInvalidDynamicBackendMemory,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.opts.validate(); !errors.Is(err, tc.want) {
+				t.Fatalf("validate() error = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

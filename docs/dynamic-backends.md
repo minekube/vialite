@@ -18,6 +18,26 @@ Subprocess mode remains useful as a portable fallback and for static Gate
 configs, but it should not be the default for high-churn dynamic session
 registrations.
 
+## Bounding subprocess-mode dynamic backends
+
+Until the embedded runtime is the dynamic-backend default, every dynamic
+backend in subprocess mode is its own native runtime process. Two `Options`
+bound that cost:
+
+- `MaxDynamicBackends` caps how many dynamic runtimes may be in flight
+  (starting, waiting for a listener, or live). Additions beyond the limit fail
+  with `ErrDynamicBackendsExhausted` instead of forking another runtime.
+- `DynamicBackendMemoryMB` starts each dynamic child with a heap and
+  direct-memory cap and one active processor.
+
+Measured on `vialite-linux-amd64` v0.3.13 (one `connect-session-*` backend,
+idle, `smaps_rollup`): default 204 MB Pss (116 MB anon, 88 MB file, 392 fds);
+with `DynamicBackendMemoryMB: 128` 148 MB Pss (60 MB anon, 88 MB file, 19 fds).
+`-XX:ActiveProcessorCount=1` is what removes the per-CPU heap share and Netty
+arena set; the ~88 MB of file-backed pages are the native image's own code
+mapping. Static backends are not given these flags: one static runtime serves
+every player connected through it.
+
 ## Recommended compatibility matrix
 
 For Gate/Via compatibility:

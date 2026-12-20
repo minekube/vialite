@@ -371,6 +371,31 @@ func (r *subprocessRunner) backendAddress(name string) (string, error) {
 	return addr, nil
 }
 
+// dynamicRuntimeArgs returns the runtime flags one dynamic-backend child is
+// started with, ending in its config path. memoryMB == 0 keeps the runtime's
+// own defaults.
+//
+// Measured on vialite-linux-amd64 v0.3.13 (one connect-session backend, idle,
+// smaps_rollup): default Pss 204 MB (anon 116 MB, file 88 MB, 392 fds);
+// -Xmx128m -XX:MaxHeapFree=4m: anon 78 MB; adding -XX:ActiveProcessorCount=1:
+// anon 60 MB, 19 fds (each detected CPU had its own GC heap share and Netty
+// arena set). The direct-memory cap bounds translation buffers under load and
+// is neutral when idle. File-backed pages are the image's own code mapping.
+func dynamicRuntimeArgs(memoryMB int, configPath string) []string {
+	if memoryMB <= 0 {
+		return []string{"--config", configPath}
+	}
+	directMB := max(memoryMB/4, 8)
+	return []string{
+		fmt.Sprintf("-Xmx%dm", memoryMB),
+		"-XX:MaxHeapFree=4m",
+		"-XX:ActiveProcessorCount=1",
+		fmt.Sprintf("-XX:MaxDirectMemorySize=%dm", directMB),
+		fmt.Sprintf("-Dio.netty.maxDirectMemory=%d", int64(directMB)<<20),
+		"--config", configPath,
+	}
+}
+
 func (r *subprocessRunner) addBackend(ctx context.Context, backend Backend) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -396,6 +421,16 @@ func (r *subprocessRunner) addBackend(ctx context.Context, backend Backend) (str
 	if _, ok := r.pending[key]; ok {
 		r.mu.Unlock()
 		return "", fmt.Errorf("%w: %s", ErrDuplicateBackend, backend.Name)
+	}
+	if max := r.opts.MaxDynamicBackends; max > 0 {
+		// Count every dynamic runtime this server owns or is starting: one
+		// child process each, and a child that is still starting already
+		// allocates memory, so it must hold a slot too.
+		if inUse := len(r.dynamic) + len(r.pending) + len(r.adding); inUse >= max {
+			r.mu.Unlock()
+			return "", fmt.Errorf("%w: %d of %d dynamic backend slots in use, refusing %s",
+				ErrDynamicBackendsExhausted, inUse, max, backend.Name)
+		}
 	}
 	bin := r.bin
 	opts := r.opts
@@ -446,7 +481,7 @@ func (r *subprocessRunner) addBackend(ctx context.Context, backend Backend) (str
 		return "", err
 	}
 
-	cmd := exec.Command(bin, "--config", configPath)
+	cmd := exec.Command(bin, dynamicRuntimeArgs(opts.DynamicBackendMemoryMB, configPath)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	done := make(chan error, 1)

@@ -33,6 +33,17 @@ func (o Options) validate() (Options, error) {
 	if o.ShutdownTimeout == 0 {
 		o.ShutdownTimeout = 30 * time.Second
 	}
+	if o.MaxDynamicBackends < 0 {
+		return o, fmt.Errorf("%w: %d", ErrInvalidDynamicBackendLimit, o.MaxDynamicBackends)
+	}
+	if o.DynamicBackendMemoryMB < 0 {
+		return o, fmt.Errorf("%w: %d", ErrInvalidDynamicBackendMemory, o.DynamicBackendMemoryMB)
+	}
+	// Below 16 MiB the native runtime cannot load Via's protocol mappings, so
+	// refuse the value instead of spawning a child that always dies.
+	if o.DynamicBackendMemoryMB > 0 && o.DynamicBackendMemoryMB < 16 {
+		return o, fmt.Errorf("%w: %d (minimum 16)", ErrInvalidDynamicBackendMemory, o.DynamicBackendMemoryMB)
+	}
 	if len(o.Backends) == 0 {
 		if o.AllowDynamicBackends {
 			return o, nil
