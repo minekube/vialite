@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.15](https://github.com/minekube/vialite/compare/v0.3.14...v0.3.15) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** bump ViaProxy to v3.5.1 (ViaVersion 5.13.2, MC 26.4.1/779) ([#73](https://github.com/minekube/vialite/issues/73)) ([ea98959](https://github.com/minekube/vialite/commit/ea9895917f97eaeb965353aed929076fa4b9fe2c))
+
 ## [0.3.14](https://github.com/minekube/vialite/compare/v0.3.13...v0.3.14) (2026-12-20)
 
 
