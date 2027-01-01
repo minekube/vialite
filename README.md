@@ -1,5 +1,16 @@
 <!-- markdownlint-disable MD041 -->
 
+> [!IMPORTANT]
+> **vialite is retired. [Vivianite](https://github.com/minekube/vivianite) takes its place.**
+> It is the same ViaVersion, ViaBackwards and ViaRewind, ported to Rust: no Java heap, a fraction of
+> the memory, and it reads the same configuration file. vialite gets no new features and no fixes
+> anymore. Its releases stay online, so what runs today keeps running.
+>
+> **Your server is older than 1.8?** Vivianite doesn't translate for these, so stay on vialite.
+> Gate can still choose it.
+>
+> **[How to switch](https://connect.minekube.com/vivianite/from-vialite)**
+
 <div align="center">
 
 # vialite
